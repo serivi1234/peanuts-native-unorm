@@ -13,7 +13,7 @@ on:
       - 'games/**'
       - '.github/workflows/android-unorm-apk.yml'
   push:
-    branches: [work/unorm-sonic]
+    branches: [work/unorm-sonic, work/sonic-unorm-output-bias]
     paths:
       - 'app/**'
       - 'engine/**'
@@ -77,7 +77,7 @@ jobs:
         working-directory: app
         run: |
           ./gradlew --no-daemon \
-            -PnxApp=sonicdiag \
+            -PnxApp=peanuts \
             -PnxGenericHost=true \
             -PnxGames=01004AD014BF0000 \
             -PnxPackStage="$RUNNER_TEMP/peanuts-packer/stage" \
@@ -86,7 +86,7 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: peanuts-sonic-unorm-diagnostic-apk
-          path: app/out/nxnative-android-sonicdiag.apk
+          name: peanuts-sonic-unorm-output-bias-apk
+          path: app/out/nxnative-android-peanuts.apk
           if-no-files-found: error
           retention-days: 14

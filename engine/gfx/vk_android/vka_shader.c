@@ -978,7 +978,7 @@ VkShaderModule vka_shader_gs_link_module(vka_shader *gs, vka_shader *vs, vka_sha
     return mod;
 }
 // The base vertex module with the inputs of umask / smask retyped (vka_spvpatch.c): made once per pair of masks, kept for the process like the base module
-struct vka_vinmod { struct vka_vinmod *next; uint32_t u, s; VkShaderModule mod; };
+struct vka_vinmod { struct vka_vinmod *next; uint32_t u, s, b; VkShaderModule mod; };
 VkShaderModule vka_shader_vin_module(vka_shader *s, uint32_t umask, uint32_t smask) {
     pthread_mutex_lock(&g_mu);
     for (struct vka_vinmod *v = s->vin; v; v = v->next) if (v->u == umask && v->s == smask) { VkShaderModule m = v->mod; pthread_mutex_unlock(&g_mu); return m; }
@@ -999,20 +999,26 @@ VkShaderModule vka_shader_vin_module(vka_shader *s, uint32_t umask, uint32_t sma
         VkShaderModule w = o->mod; pthread_mutex_unlock(&g_mu);
         if (own && mod != w) vk.vkDestroyShaderModule(V.dev, mod, NULL);   // (no pipeline was made from it: it never left this function)
         return w; }
-    struct vka_vinmod *v = malloc(sizeof *v); *v = (struct vka_vinmod){s->vin, umask, smask, mod}; s->vin = v;
+    struct vka_vinmod *v = malloc(sizeof *v); *v = (struct vka_vinmod){s->vin, umask, smask, 0, mod}; s->vin = v;
     pthread_mutex_unlock(&g_mu);
     return mod;
 }
 // The base pixel module with the float outputs of umask / smask retyped for integer attachments (vka_spvpatch.c vka_spv_fout_retype): made once per pair of masks, as the vertex ones
-VkShaderModule vka_shader_fout_module(vka_shader *s, uint32_t umask, uint32_t smask) {
+VkShaderModule vka_shader_fout_module(vka_shader *s, uint32_t umask, uint32_t smask, uint32_t bmask) {
     pthread_mutex_lock(&g_mu);
-    for (struct vka_vinmod *v = s->fout; v; v = v->next) if (v->u == umask && v->s == smask) { VkShaderModule m = v->mod; pthread_mutex_unlock(&g_mu); return m; }
+    for (struct vka_vinmod *v = s->fout; v; v = v->next) if (v->u == umask && v->s == smask && v->b == bmask) { VkShaderModule m = v->mod; pthread_mutex_unlock(&g_mu); return m; }
     pthread_mutex_unlock(&g_mu);
     VkShaderModule mod = VK_NULL_HANDLE; char err[256] = ""; int own = 0;
     const dmsh_vk_module *m = vka_shlib_module(s->lib, s->e, DMSH_VK_MOD_BASE);
     size_t nb = 0; uint32_t *w = m ? lib_words(s->lib, s->e, m, &nb, err, sizeof err) : NULL;
     if (w) prep_words_raw(s->e, s->key, &w, &nb, umask | smask);   // those outputs keep their bits (unorm_tie_rtne leaves them)
-    size_t on = 0; uint32_t *o = w ? vka_spv_fout_retype(w, nb / 4, umask, smask, &on, err, sizeof err) : NULL;
+    size_t on = 0; uint32_t *o = NULL;
+    if (w && (umask | smask)) { o = vka_spv_fout_retype(w, nb / 4, umask, smask, &on, err, sizeof err); free(w); w = NULL; }
+    else if (w) { o = w; on = nb / 4; w = NULL; }
+    if (o && bmask) {
+        size_t bn = 0; uint32_t *b = vka_spv_fout_unorm_bias(o, on, bmask, &bn, err, sizeof err);
+        if (b) { free(o); o = b; on = bn; }
+    }
     if (o) { VkShaderModuleCreateInfo ci = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = on * 4, .pCode = o};
              VkResult r = vk.vkCreateShaderModule(V.dev, &ci, NULL, &mod); if (r) { snprintf(err, sizeof err, "vkCreateShaderModule %d", r); mod = VK_NULL_HANDLE; } else own = 1; }
     free(w); free(o);
@@ -1020,12 +1026,12 @@ VkShaderModule vka_shader_fout_module(vka_shader *s, uint32_t umask, uint32_t sm
                 mod = vka_shader_module(s, DMSH_VK_MOD_BASE); }
     else { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VLOG("pixel shader %016llx: float outputs %#x (uint) / %#x (int) retyped for their integer targets (their bits written as they are)", (unsigned long long)s->key, umask, smask); }
     pthread_mutex_lock(&g_mu);
-    for (struct vka_vinmod *x = s->fout; x; x = x->next) if (x->u == umask && x->s == smask) {
+    for (struct vka_vinmod *x = s->fout; x; x = x->next) if (x->u == umask && x->s == smask && x->b == bmask) {
         VkShaderModule had = x->mod; pthread_mutex_unlock(&g_mu);
         if (own && mod != had) vk.vkDestroyShaderModule(V.dev, mod, NULL);
         return had; }
     struct vka_vinmod *v = malloc(sizeof *v);
-    if (v) { *v = (struct vka_vinmod){s->fout, umask, smask, mod}; s->fout = v; }
+    if (v) { *v = (struct vka_vinmod){s->fout, umask, smask, bmask, mod}; s->fout = v; }
     pthread_mutex_unlock(&g_mu);
     return mod;
 }

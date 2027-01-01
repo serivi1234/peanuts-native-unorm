@@ -71,7 +71,7 @@ jobs:
         run: rustup target add aarch64-linux-android
 
       - name: Build the Android packer stage
-        run: zsh packer/android/build.sh "$RUNNER_TEMP/peanuts-packer"
+        run: zsh scripts/ondevice-stage.sh "$RUNNER_TEMP/peanuts-packer"
 
       - name: Build the test APK
         working-directory: app

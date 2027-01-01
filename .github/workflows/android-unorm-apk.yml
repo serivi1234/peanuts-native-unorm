@@ -3,7 +3,7 @@ name: Android test APK (UNORM)
 on:
   workflow_dispatch:
   pull_request:
-    branches: [main]
+    branches: [dev]
     paths:
       - 'app/**'
       - 'engine/**'

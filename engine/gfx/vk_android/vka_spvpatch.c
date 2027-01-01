@@ -2683,3 +2683,116 @@ done:
     return o.w;   // NULL when the module declares no Int64
 }
 
+
+
+// Subtract the small DXMT Hedgehog Engine workaround from each float fragment output
+// written to an 8-bit UNORM attachment. The mask is by Location; formats and profile
+// selection are decided by the pipeline builder. This intentionally adjusts all four
+// components (including alpha), matching the verified DXMT implementation.
+uint32_t *vka_spv_fout_unorm_bias(const uint32_t *w, size_t nw, uint32_t mask, size_t *out_nw, char *err, size_t errn) {
+    enum { OpTypeVector = 23, OpTypePointer = 32, OpFunction = 54, OpLoad = 61, OpStore = 62,
+           OpAccessChain = 65, OpInBoundsAccessChain = 66, OpDecorate = 71, OpConstant = 43,
+           OpConstantComposite = 44, OpFSub = 131, DecLocation = 30, SCOutput = 3 };
+    if (out_nw) *out_nw = 0;
+    if (!mask) return NULL;
+    if (nw < 5 || w[0] != 0x07230203) { snprintf(err, errn, "not SPIR-V"); return NULL; }
+    uint32_t bound = w[3];
+    if (!bound || bound > (1u << 22)) { snprintf(err, errn, "invalid SPIR-V id bound"); return NULL; }
+    uint32_t *loc = malloc((size_t)bound * sizeof *loc);
+    uint32_t *rtype = calloc(bound, sizeof *rtype);
+    uint32_t *vwidth = calloc(bound, sizeof *vwidth);
+    uint8_t *isfloat = calloc(bound, 1);
+    uint32_t *bias = calloc(bound, sizeof *bias);
+    if (!loc || !rtype || !vwidth || !isfloat || !bias) {
+        snprintf(err, errn, "out of memory"); free(loc); free(rtype); free(vwidth); free(isfloat); free(bias); return NULL;
+    }
+    for (uint32_t i = 0; i < bound; i++) loc[i] = ~0u;
+    uint32_t f32 = 0; size_t first_fn = nw; unsigned stores = 0;
+    // Pass 1: output locations, float types, and result types of SSA values.
+    for (size_t i = 5; i < nw;) {
+        uint32_t op = w[i] & 0xffff, len = w[i] >> 16;
+        if (!len || i + len > nw) { snprintf(err, errn, "bad instruction at word %zu", i); goto fail; }
+        if (op == OpDecorate && len >= 4 && w[i + 1] < bound && w[i + 2] == DecLocation)
+            loc[w[i + 1]] = w[i + 3];
+        else if (op == 22u && len == 3 && w[i + 2] == 32 && w[i + 1] < bound) { // OpTypeFloat
+            f32 = w[i + 1]; isfloat[f32] = 1; vwidth[f32] = 1;
+        } else if (op == OpTypeVector && len == 4 && w[i + 1] < bound && w[i + 2] < bound && w[i + 3] >= 2 && w[i + 3] <= 4) {
+            if (isfloat[w[i + 2]]) { isfloat[w[i + 1]] = 1; vwidth[w[i + 1]] = w[i + 3]; }
+        } else if (op == OpFunction && first_fn == nw) first_fn = i;
+        else if (op == OpAccessChain || op == OpInBoundsAccessChain) {
+            if (len >= 4 && w[i + 2] < bound && w[i + 3] < bound && loc[w[i + 3]] != ~0u) loc[w[i + 2]] = loc[w[i + 3]];
+        }
+        // Result-producing instructions in a function have (result type, result id) first.
+        if (i >= first_fn && len >= 3 && w[i + 1] < bound && w[i + 2] < bound &&
+            op != OpStore && op != 63u && op != 64u && op != 99u && op != 224u && op != 225u &&
+            !(op >= 246u && op <= 255u) && op != 8u && op != 317u) {
+            rtype[w[i + 2]] = w[i + 1];
+        }
+        if (op == OpStore && len >= 3 && w[i + 1] < bound && w[i + 2] < bound &&
+            loc[w[i + 1]] < 32 && (mask & (1u << loc[w[i + 1]]))) stores++;
+        i += len;
+    }
+    if (!stores || !f32 || first_fn == nw) goto unchanged;
+    // Assign one reusable bias constant per float scalar/vector type, and one result id per store.
+    uint32_t next = bound, scalar_bias = 0;
+    uint32_t *store_result = calloc(bound, sizeof *store_result);
+    if (!store_result) { snprintf(err, errn, "out of memory"); goto fail; }
+    for (size_t i = first_fn; i < nw;) {
+        uint32_t op = w[i] & 0xffff, len = w[i] >> 16;
+        if (op == OpStore && len >= 3 && w[i + 1] < bound && w[i + 2] < bound &&
+            loc[w[i + 1]] < 32 && (mask & (1u << loc[w[i + 1]]))) {
+            uint32_t t = rtype[w[i + 2]];
+            if (t < bound && isfloat[t]) {
+                if (!bias[t]) {
+                    if (vwidth[t] == 1) {
+                        if (!scalar_bias) scalar_bias = next++;
+                        bias[t] = scalar_bias;
+                    } else bias[t] = next++;
+                }
+                store_result[i] = next++;
+            }
+        }
+        i += len;
+    }
+    if (next == bound) { free(store_result); goto unchanged; }
+    vec_t out = {0};
+    if (!put_n(&out, w, 5)) { free(store_result); snprintf(err, errn, "out of memory"); goto fail; }
+    // Insert scalar and vector constants in the SPIR-V declarations section, before OpFunction.
+    for (size_t i = 5; i < nw;) {
+        uint32_t op = w[i] & 0xffff, len = w[i] >> 16;
+        if (i == first_fn) {
+            if (scalar_bias) {
+                float f = 1.0f / 127500.0f; uint32_t bits; memcpy(&bits, &f, 4);
+                uint32_t c[4] = {4u << 16 | OpConstant, f32, scalar_bias, bits};
+                if (!put_n(&out, c, 4)) { free(store_result); free(out.w); snprintf(err, errn, "out of memory"); goto fail; }
+            }
+            for (uint32_t t = 1; t < bound; t++) if (bias[t] && vwidth[t] > 1) {
+                uint32_t c[7] = {0}; c[0] = (3u + vwidth[t]) << 16 | OpConstantComposite; c[1] = t; c[2] = bias[t];
+                for (uint32_t j = 0; j < vwidth[t]; j++) c[3 + j] = scalar_bias;
+                if (!put_n(&out, c, 3 + vwidth[t])) { free(store_result); free(out.w); snprintf(err, errn, "out of memory"); goto fail; }
+            }
+        }
+        if (op == OpStore && store_result[i]) {
+            uint32_t sub[5] = {5u << 16 | OpFSub, rtype[w[i + 2]], store_result[i], w[i + 2], bias[rtype[w[i + 2]]]};
+            if (!put_n(&out, sub, 5)) { free(store_result); free(out.w); snprintf(err, errn, "out of memory"); goto fail; }
+            for (uint32_t j = 0; j < len; j++) {
+                uint32_t x = w[i + j]; if (j == 2) x = store_result[i];
+                if (!put(&out, x)) { free(store_result); free(out.w); snprintf(err, errn, "out of memory"); goto fail; }
+            }
+        } else if (!put_n(&out, w + i, len)) {
+            free(store_result); free(out.w); snprintf(err, errn, "out of memory"); goto fail;
+        }
+        i += len;
+    }
+    free(store_result);
+    out.w[3] = next;
+    free(loc); free(rtype); free(vwidth); free(isfloat); free(bias);
+    if (out_nw) *out_nw = out.n;
+    return out.w;
+unchanged:
+    free(loc); free(rtype); free(vwidth); free(isfloat); free(bias);
+    return NULL;
+fail:
+    free(loc); free(rtype); free(vwidth); free(isfloat); free(bias);
+    return NULL;
+}

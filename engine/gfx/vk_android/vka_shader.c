@@ -800,7 +800,7 @@ static int unorm_tie_rtne(uint32_t *w, size_t nw, uint32_t raw_locs) {
         if (!(k[id] & 4) || !outst[id] || refs[id] != outst[id]) continue;   // used, and only by stores into outputs
         float f; memcpy(&f, &w[at[id]], 4);
         double v = (double)f * 255.0, fl = floor(v);
-        if (fl < 0 || fl > 254 || fabs(v - fl - 0.5) > 1e-4 || ((long)fl & 1)) continue;
+        if (fl != 66 || fabs(v - fl - 0.5) > 1e-4) continue;   // Sonic Frontiers G-buffer flag byte: 66.5/255 must become 66/255; leave all other material constants untouched
         float g = (float)(fl / 255.0); memcpy(&w[at[id]], &g, 4); n++;
     }
 done:

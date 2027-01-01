@@ -1,0 +1,80 @@
+name: Android test APK (UNORM)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [work/unorm-sonic]
+    paths:
+      - 'app/**'
+      - 'engine/**'
+      - 'packer/**'
+      - 'crates/**'
+      - 'third_party/**'
+      - 'games/**'
+      - '.github/workflows/android-unorm-apk.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-unorm-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    name: Build Sonic Frontiers test APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Check out this branch
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Android SDK and NDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android platform and pinned NDK
+        run: |
+          sdkmanager "platforms;android-36" "ndk;28.2.13676358"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zsh cmake ninja-build clang lld
+
+      - name: Install .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Install Rust Android target
+        run: rustup target add aarch64-linux-android
+
+      - name: Build the Android packer stage
+        run: zsh packer/android/build.sh "$RUNNER_TEMP/peanuts-packer"
+
+      - name: Build the test APK
+        working-directory: app
+        run: |
+          ./gradlew --no-daemon \
+            -PnxApp=sonicfix \
+            -PnxGenericHost=true \
+            -PnxGames=01004AD014BF0000 \
+            -PnxPackStage="$RUNNER_TEMP/peanuts-packer/stage" \
+            apk
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: peanuts-sonic-unorm-test-apk
+          path: app/out/nxnative-android-sonicfix.apk
+          if-no-files-found: error
+          retention-days: 14

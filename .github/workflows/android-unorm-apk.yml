@@ -2,6 +2,16 @@ name: Android test APK (UNORM)
 
 on:
   workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'app/**'
+      - 'engine/**'
+      - 'packer/**'
+      - 'crates/**'
+      - 'third_party/**'
+      - 'games/**'
+      - '.github/workflows/android-unorm-apk.yml'
   push:
     branches: [work/unorm-sonic]
     paths:

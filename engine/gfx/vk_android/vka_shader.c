@@ -500,7 +500,7 @@ static void quad_shfl(uint64_t key, int stage, uint32_t **w, size_t *nb) {
     free(*w); *w = o; *nb = on * 4;
 }
 
-static int unorm_tie_rtne(uint32_t *w, size_t nw, uint32_t raw_locs);   // (below)
+static int unorm_tie_rtne(uint64_t key, uint32_t *w, size_t nw, uint32_t raw_locs);   // (below)
 // The library's words for a module, made ready for this device: subgroups of one lane where the stage has none (single_lane), a geometry shader's empty runs filled (gs_fill).
 // raw_locs, the pixel outputs the caller retypes next for integer targets (vka_spv_fout_retype: their bits written as they are), which the UNORM rounding leaves alone
 static void prep_words_raw(const dmsh_vk_entry *e, uint64_t key, uint32_t **w, size_t *nb, uint32_t raw_locs) {
@@ -513,7 +513,7 @@ static void prep_words_raw(const dmsh_vk_entry *e, uint64_t key, uint32_t **w, s
     if (e->flags & DMSH_VK_F_SUBGROUP) quad_shfl(key, e->stage, w, nb);   // quad shuffles keep their helper lanes
     gs_fill(key, e->stage, w, nb);
     vka_tf_prep(key, w, nb);   // a transform feedback capture variant's words get their capture (vka_tf.c; a key of no variant, every library key among them: untouched)
-    if (e->stage == DMSH_VK_STAGE_FS) unorm_tie_rtne(*w, *nb / 4, raw_locs);   // every pixel module, the derived ones too (instanced, integer texture views, retyped outputs)
+    if (e->stage == DMSH_VK_STAGE_FS) unorm_tie_rtne(key, *w, *nb / 4, raw_locs);   // every pixel module, the derived ones too (instanced, integer texture views, retyped outputs)
 }
 static void prep_words(const dmsh_vk_entry *e, uint64_t key, uint32_t **w, size_t *nb) { prep_words_raw(e, key, w, nb, 0); }
 // tables of texture handles read through the texture pool (vka_spv_table_pool has the why: the translator's 32-element arrays over Hogwarts Legacy's
@@ -770,7 +770,7 @@ static int centroid_input(uint32_t **words, size_t *bytes, uint32_t loc) {
 #ifndef DM_GAME_UNORM_TIE_RTNE   // a hand-written test profile
 #define DM_GAME_UNORM_TIE_RTNE 0
 #endif
-static int unorm_tie_rtne(uint32_t *w, size_t nw, uint32_t raw_locs) {
+static int unorm_tie_rtne(uint64_t key, uint32_t *w, size_t nw, uint32_t raw_locs) {
     enum { OpEntryPoint = 15, OpTypeFloat = 22, OpConstant = 43, OpStore = 62, OpVariable = 59, OpAccessChain = 65, OpInBoundsAccessChain = 66, OpDecorate = 71, Location = 30, Fragment = 4, Output = 3 };
     if (nw < 5 || !VKA_ENV("DM_VK_UNORM_TIE", (int)DM_GAME_UNORM_TIE_RTNE)) return 0;
     uint32_t bound = w[3]; if (!bound || bound > (1u << 22)) return 0;
@@ -805,7 +805,12 @@ static int unorm_tie_rtne(uint32_t *w, size_t nw, uint32_t raw_locs) {
     }
 done:
     free(k); free(refs); free(outst); free(at);
-    if (n) { static _Atomic int told; if (atomic_fetch_add(&told, 1) < 4) VLOG("8-bit UNORM halfway constants: %d of a pixel shader's output constants rounded down to even, as the Switch writes them (DM_VK_UNORM_TIE=0: as they are)", n); }
+    if (n) {
+        static _Atomic int told;
+        if (atomic_fetch_add(&told, 1) < 128)
+            VLOG("Sonic UNORM diagnostic: pixel shader %016llx changed %d output constant(s) from 66.5/255 to 66/255 (DM_VK_UNORM_TIE=0: unchanged)",
+                 (unsigned long long)key, n);
+    }
     return n;
 }
 static VkShaderModule spv_module(const vka_shlib *L, const dmsh_vk_entry *e, const dmsh_vk_module *m, uint64_t key, const char **why, char *err, size_t errn, uint8_t *fcomp, int variant) {

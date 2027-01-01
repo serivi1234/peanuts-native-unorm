@@ -47,6 +47,7 @@ if (nxRelease && !(signStore && signAlias && signPass && new File(signStore).isF
 def nxMinSdk = (providers.gradleProperty('nxMinSdk').getOrElse('31') as int)
 if (nxMinSdk < 31 || nxMinSdk > 33) throw new GradleException("nxMinSdk must be 31, 32 or 33, not $nxMinSdk")
 def nxAppId = providers.gradleProperty('nxAppId').getOrElse(nxApp)   // -PnxAppId=<suffix> (with -PnxApp=peanuts) installs a development build beside the Peanuts Native app, with its own data
+// Diagnostic APKs use a distinct nxAppId so they install alongside the previous test build without requiring a shared signing key.
 if (nxAppId && !(nxAppId ==~ /[a-z][a-z0-9]*/)) throw new GradleException("nxAppId must be lower-case letters and digits, not $nxAppId")
 // the release is "Peanuts Native" without -PnxLabel (0.1.11's first APK said "Banana Native peanuts"); any other build of the app "Peanuts Native dev",
 // one beside it "Peanuts Native <its -PnxAppId>" (-PnxAppId=peanutstest: "Peanuts Native peanutstest"), another test app "Peanuts Native <its -PnxApp>"

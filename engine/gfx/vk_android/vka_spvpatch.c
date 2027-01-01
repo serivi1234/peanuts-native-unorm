@@ -2734,27 +2734,33 @@ uint32_t *vka_spv_fout_unorm_bias(const uint32_t *w, size_t nw, uint32_t mask, s
     }
     if (!stores || !f32 || first_fn == nw) goto unchanged;
     // Assign one reusable bias constant per float scalar/vector type, and one result id per store.
-    uint32_t next = bound, scalar_bias = 0;
-    uint32_t *store_result = calloc(bound, sizeof *store_result);
+    uint32_t next = bound, scalar_bias = bound;
+    uint32_t *store_result = calloc(nw, sizeof *store_result);
     if (!store_result) { snprintf(err, errn, "out of memory"); goto fail; }
+    int has_float_store = 0;
     for (size_t i = first_fn; i < nw;) {
         uint32_t op = w[i] & 0xffff, len = w[i] >> 16;
         if (op == OpStore && len >= 3 && w[i + 1] < bound && w[i + 2] < bound &&
             loc[w[i + 1]] < 32 && (mask & (1u << loc[w[i + 1]]))) {
             uint32_t t = rtype[w[i + 2]];
             if (t < bound && isfloat[t]) {
-                if (!bias[t]) {
-                    if (vwidth[t] == 1) {
-                        if (!scalar_bias) scalar_bias = next++;
-                        bias[t] = scalar_bias;
-                    } else bias[t] = next++;
-                }
-                store_result[i] = next++;
+                has_float_store = 1;
+                store_result[i] = 1; // marked; real ids are assigned in the next pass
             }
         }
         i += len;
     }
-    if (next == bound) { free(store_result); goto unchanged; }
+    if (!has_float_store) { free(store_result); goto unchanged; }
+    scalar_bias = next++;
+    for (size_t i = first_fn; i < nw;) {
+        uint32_t op = w[i] & 0xffff, len = w[i] >> 16;
+        if (op == OpStore && store_result[i]) {
+            uint32_t t = rtype[w[i + 2]];
+            if (!bias[t]) bias[t] = vwidth[t] == 1 ? scalar_bias : next++;
+            store_result[i] = next++;
+        }
+        i += len;
+    }
     vec_t out = {0};
     if (!put_n(&out, w, 5)) { free(store_result); snprintf(err, errn, "out of memory"); goto fail; }
     // Insert scalar and vector constants in the SPIR-V declarations section, before OpFunction.

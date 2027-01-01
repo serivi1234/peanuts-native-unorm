@@ -2690,9 +2690,9 @@ done:
 // selection are decided by the pipeline builder. This intentionally adjusts all four
 // components (including alpha), matching the verified DXMT implementation.
 uint32_t *vka_spv_fout_unorm_bias(const uint32_t *w, size_t nw, uint32_t mask, size_t *out_nw, char *err, size_t errn) {
-    enum { OpTypeVector = 23, OpTypePointer = 32, OpFunction = 54, OpLoad = 61, OpStore = 62,
+    enum { OpTypeVector = 23, OpFunction = 54, OpStore = 62,
            OpAccessChain = 65, OpInBoundsAccessChain = 66, OpPtrAccessChain = 67, OpDecorate = 71, OpConstant = 43,
-           OpConstantComposite = 44, OpFSub = 131, DecLocation = 30, SCOutput = 3 };
+           OpConstantComposite = 44, OpFSub = 131, DecLocation = 30 };
     if (out_nw) *out_nw = 0;
     if (!mask) return NULL;
     if (nw < 5 || w[0] != 0x07230203) { snprintf(err, errn, "not SPIR-V"); return NULL; }
@@ -2719,11 +2719,11 @@ uint32_t *vka_spv_fout_unorm_bias(const uint32_t *w, size_t nw, uint32_t mask, s
         } else if (op == OpTypeVector && len == 4 && w[i + 1] < bound && w[i + 2] < bound && w[i + 3] >= 2 && w[i + 3] <= 4) {
             if (isfloat[w[i + 2]]) { isfloat[w[i + 1]] = 1; vwidth[w[i + 1]] = w[i + 3]; }
         } else if (op == OpFunction && first_fn == nw) first_fn = i;
-        else if (op == OpAccessChain || op == OpInBoundsAccessChain) {
+        else if (op == OpAccessChain || op == OpInBoundsAccessChain || op == OpPtrAccessChain) {
             if (len >= 4 && w[i + 2] < bound && w[i + 3] < bound && loc[w[i + 3]] != ~0u) loc[w[i + 2]] = loc[w[i + 3]];
         }
         // Result-producing instructions in a function have (result type, result id) first.
-        if ((i >= first_fn || op == 1u || op == 43u || op == 44u || op == 45u || op == 46u) && len >= 3 && w[i + 1] < bound && w[i + 2] < bound &&
+        if ((i >= first_fn || op == 1u || op == 43u || op == 44u || op == 45u || op == 46u || (op >= 48u && op <= 52u)) && len >= 3 && w[i + 1] < bound && w[i + 2] < bound &&
             op != OpStore && op != 63u && op != 64u && op != 99u && op != 224u && op != 225u &&
             !(op >= 246u && op <= 255u) && op != 8u && op != 317u) {
             rtype[w[i + 2]] = w[i + 1];

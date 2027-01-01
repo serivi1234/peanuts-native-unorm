@@ -406,7 +406,8 @@ public final class LibrarySettings {
 
     static void pickFile(Activity a, int request, String title, String mime) {
         Toasts.makeText(a, title, Toast.LENGTH_LONG).show();
-        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType(mime).addCategory(Intent.CATEGORY_OPENABLE);
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType(mime).addCategory(Intent.CATEGORY_OPENABLE)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
         // A zip is not application/zip on every phone: a file manager or a download can label it x-zip-compressed, x-zip or plain octet-stream, and the
         // picker then greys it out so it cannot be chosen at all (GitHub issue #42 may be this). The importer says what a wrong file is
         if ("application/zip".equals(mime)) i.setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES, ZIP_TYPES);
@@ -429,7 +430,8 @@ public final class LibrarySettings {
     /** As upstream's MainActivity.pickFolder: the system folder picker opened at the shared storage's root */
     static void pickFolder(Activity a, int request, String title) {
         Toasts.makeText(a, title, Toast.LENGTH_LONG).show();
-        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
         i.putExtra(DocumentsContract.EXTRA_INITIAL_URI, Uri.parse("content://com.android.externalstorage.documents/document/primary%3A"));
         a.startActivityForResult(i, request);
     }
@@ -461,8 +463,21 @@ public final class LibrarySettings {
             return true;
         }
         if (request < REQ_KEYS || request > REQ_MOD_ZIP) return false;
-        if (result != Activity.RESULT_OK || data == null || data.getData() == null) return true;
-        Uri u = data.getData();
+        if (result != Activity.RESULT_OK) return true;
+        Uri u = data == null ? null : data.getData();
+        // Some Android document providers return the selected item only in ClipData. Do not silently
+        // discard a successful firmware pick just because Intent.getData() is empty.
+        if (u == null && data != null && data.getClipData() != null && data.getClipData().getItemCount() > 0)
+            u = data.getClipData().getItemAt(0).getUri();
+        if (u == null) {
+            if (request == REQ_FIRMWARE || request == REQ_FIRMWARE_ZIP) {
+                fontsState = "Firmware not added: Android's file picker returned no folder or file URI. Try selecting it again from internal storage.";
+                android.util.Log.w("peanuts", "firmware picker returned RESULT_OK without a data or ClipData URI (request " + request + ")");
+                refreshRows();
+                Library.changed(a);
+            }
+            return true;
+        }
         if (request == REQ_KEYS) { copyKeys(a, u); return true; }
         if (request == REQ_FIRMWARE_ZIP) { pickedFirmwareZip(a, u); return true; }
         if (request == REQ_MOD_FOLDER) { dev.peanuts.settings.ModsSection.pickedFolder(a, u); return true; }

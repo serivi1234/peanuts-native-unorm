@@ -1132,7 +1132,7 @@ VkShaderModule vka_shader_tex_module(vka_shader *s, const vka_texmod_key *key) {
     return mod;
 }
 int vka_shader_fout_retyped(vka_shader *s, uint32_t umask, uint32_t smask) {
-    VkShaderModule m = vka_shader_fout_module(s, umask, smask);
+    VkShaderModule m = vka_shader_fout_module(s, umask, smask, 0);
     return m && m != vka_shader_module(s, DMSH_VK_MOD_BASE);
 }
 // resolution scale (DM_RES_SCALE, vka_tex.c vka_resscale.inc): what a shader made while it is on does with the translator's scale code: rs_fetch

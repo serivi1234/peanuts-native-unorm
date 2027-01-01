@@ -597,6 +597,17 @@ int main(void) {
             if (val) CHECK(validate(f, on, c ? "selftest fragment (int)" : "selftest fragment (uint)"), "valid SPIR-V");
             free(f);
         }
+        {   // A float fragment output to an 8-bit UNORM target is biased by 1/127500 before the store.
+            size_t bn = 0; char be[200] = "";
+            uint32_t *b = vka_spv_fout_unorm_bias(SPV_TRI_FRAG, fn, 1, &bn, be, sizeof be);
+            CHECK(b, "UNORM8 output bias rewrite: %s", be);
+            if (b) {
+                CHECK(count_op(b, bn, 131) >= 1, "an OpFSub is inserted before the colour store");
+                if (val) CHECK(validate(b, bn, "selftest fragment UNORM8 output bias"), "valid SPIR-V");
+                free(b);
+            }
+            CHECK(!vka_spv_fout_unorm_bias(SPV_TRI_FRAG, fn, 2, &bn, be, sizeof be), "a location not written by the fragment shader is unchanged");
+        }
         CHECK(!vka_spv_fout_retype(SPV_TRI_FRAG, fn, 2, 0, &on, err, sizeof err), "a location the module does not write is refused");
         CHECK(!vka_spv_fout_retype(SPV_TRI_FRAG, fn, 1, 1, &on, err, sizeof err), "a location both uint and int is refused");
     }

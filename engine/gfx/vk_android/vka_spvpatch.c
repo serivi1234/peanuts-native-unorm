@@ -270,7 +270,7 @@ uint32_t *vka_spv_subgroup_single(const uint32_t *w, size_t nw, size_t *out_nw, 
             if (!put_n(&o, x, sizeof x / 4)) FAIL("out of memory");
         }
         if (i >= first_fn) {
-            if ((op == OpAccessChain || op == OpInBoundsAccessChain) && len >= 4 && w[i + 3] < bound && bi[w[i + 3]]) {   // a component of a mask
+            if ((op == OpAccessChain || op == OpInBoundsAccessChain || op == OpPtrAccessChain) && len >= 4 && w[i + 3] < bound && bi[w[i + 3]]) {   // a component of a mask
                 if (len != 5 || w[i + 4] >= bound || cval[w[i + 4]] < 0) FAIL("an access chain into a subgroup mask with a non-constant index");
                 if (w[i + 2] >= bound) FAIL("an access chain's result %u past the bound", w[i + 2]);
                 int k = bi[w[i + 3]] & 3; chain[w[i + 2]] = (uint8_t)(k == 2 && cval[w[i + 4]] == 0 ? 2 : 1);   // bit 0 only for eq / le / ge
@@ -2691,7 +2691,7 @@ done:
 // components (including alpha), matching the verified DXMT implementation.
 uint32_t *vka_spv_fout_unorm_bias(const uint32_t *w, size_t nw, uint32_t mask, size_t *out_nw, char *err, size_t errn) {
     enum { OpTypeVector = 23, OpTypePointer = 32, OpFunction = 54, OpLoad = 61, OpStore = 62,
-           OpAccessChain = 65, OpInBoundsAccessChain = 66, OpDecorate = 71, OpConstant = 43,
+           OpAccessChain = 65, OpInBoundsAccessChain = 66, OpPtrAccessChain = 67, OpDecorate = 71, OpConstant = 43,
            OpConstantComposite = 44, OpFSub = 131, DecLocation = 30, SCOutput = 3 };
     if (out_nw) *out_nw = 0;
     if (!mask) return NULL;
@@ -2723,7 +2723,7 @@ uint32_t *vka_spv_fout_unorm_bias(const uint32_t *w, size_t nw, uint32_t mask, s
             if (len >= 4 && w[i + 2] < bound && w[i + 3] < bound && loc[w[i + 3]] != ~0u) loc[w[i + 2]] = loc[w[i + 3]];
         }
         // Result-producing instructions in a function have (result type, result id) first.
-        if (i >= first_fn && len >= 3 && w[i + 1] < bound && w[i + 2] < bound &&
+        if ((i >= first_fn || op == 1u || op == 43u || op == 44u || op == 45u || op == 46u) && len >= 3 && w[i + 1] < bound && w[i + 2] < bound &&
             op != OpStore && op != 63u && op != 64u && op != 99u && op != 224u && op != 225u &&
             !(op >= 246u && op <= 255u) && op != 8u && op != 317u) {
             rtype[w[i + 2]] = w[i + 1];

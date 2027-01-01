@@ -484,6 +484,19 @@ static int vkf_int_class(uint32_t f) {
     for (size_t i = 0; i < sizeof u / sizeof *u; i++) { if (f == u[i]) return 1; if (f == u[i] + 1u) return 2; }
     return 0;
 }
+// The 8-bit UNORM formats for which the DXMT 1/127500 fragment-output bias is valid.
+// Vulkan format numbers: R8, RG8, RGB8, BGR8, RGBA8, BGRA8, A8B8G8R8 packed.
+static int vkf_unorm8(uint32_t f) {
+    return f == 9 || f == 16 || f == 23 || f == 30 || f == 37 || f == 44 || f == 51;
+}
+static uint32_t fout_unorm8_mask(const vka_shader *fs, const vka_gkey *k) {
+    if (!VKA_ENV("DM_VK_UNORM_OUTPUT_BIAS", (int)DM_GAME_UNORM_TIE_RTNE)) return 0;
+    uint32_t mask = 0;
+    for (uint32_t i = 0; i < k->ncolor && i < 8; i++)
+        if (vkf_unorm8(k->cfmt[i]) && (fs->e->fout_mask >> i & 1) &&
+            (fs->e->fout_types >> (2 * i) & 3) == DMSH_VK_TYPE_FLOAT) mask |= 1u << i;
+    return mask;
+}
 // VKA_FS_RETYPE: the pixel shader's float outputs (fout_types) that it writes (fout_mask) into UINT / SINT attachments of the key: retyped in its module (vka_shader_fout_module)
 static void fout_masks(const vka_shader *fs, const vka_gkey *k, uint32_t *um, uint32_t *sm) {
     *um = *sm = 0;
@@ -508,13 +521,15 @@ static int pstate_fill(pstate *P, vka_shader *const sh[VKA_NSTAGE], const vka_la
     for (int i = 0; i < nord; i++) {
         vka_shader *s = sh[order[i]]; if (!s) continue;
         int fs = order[i] == 1, gl = k->gl_depth && order[i] == last_pre && (s->e->flags & DMSH_VK_F_GL_DEPTH);
-        uint32_t fu = 0, fsm = 0; if (fs && k->fs_variant == VKA_FS_RETYPE) fout_masks(s, k, &fu, &fsm);
+        uint32_t fu = 0, fsm = 0, fbias = 0; if (fs && k->fs_variant == VKA_FS_RETYPE) fout_masks(s, k, &fu, &fsm);
+        if (fs && (k->fs_variant == DMSH_VK_MOD_BASE || k->fs_variant == VKA_FS_RETYPE)) fbias = fout_unorm8_mask(s, k);
         int variant = fs ? k->fs_variant : DMSH_VK_MOD_BASE;
         // the profile's centroid_input on Turnip, single-sample only (where Centroid is the pixel centre, so a driver that interpolates right draws the same)
         if (fs && variant == DMSH_VK_MOD_UINT_MIXED && k->samples <= 1 && V.driver_id == VK_DRIVER_ID_MESA_TURNIP && vka_shader_centroid_loc(s->key) >= 0)
             variant = VKA_MOD_CENTROID_INPUT;
+        int fs_rewrite = fs && (k->fs_variant == VKA_FS_RETYPE || (k->fs_variant == DMSH_VK_MOD_BASE && fbias));
         VkShaderModule mod = order[i] == 0 && (k->vin_u | k->vin_s) ? vka_shader_vin_module(s, k->vin_u, k->vin_s) : order[i] == 2 && k->gs_fx ? vka_shader_gs_module(s)
-                           : fs && k->fs_variant == VKA_FS_RETYPE ? (fu | fsm ? vka_shader_fout_module(s, fu, fsm) : vka_shader_module(s, DMSH_VK_MOD_BASE))
+                           : fs_rewrite ? vka_shader_fout_module(s, fu, fsm, fbias)
                            : vka_shader_module(s, variant);
         if (!mod && order[i] == 2 && k->gs_fx) mod = vka_shader_module(s, DMSH_VK_MOD_BASE);   // no module with the claim (logged): the shader as it is
         if (mod && order[i] == 2 && sh[1]) {   // the pixel shader's inputs the geometry shader does not write, added (vka_shader_gs_link_module); none: the module above
